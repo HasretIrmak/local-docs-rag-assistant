@@ -37,7 +37,10 @@ def main() -> None:
     print(f"\nRAG Assistant: {URL}\nKeep this window open; press Ctrl+C to stop.\n", flush=True)
     if OPEN_BROWSER:
         threading.Thread(target=open_browser_when_ready, daemon=True).start()
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    try:
+        uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    except KeyboardInterrupt:  # Ctrl+C is the normal way to stop the app
+        print("Server stopped.")
 
 
 if __name__ == "__main__":
