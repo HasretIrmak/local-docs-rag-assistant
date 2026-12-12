@@ -3,26 +3,27 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RAG Asistanı — Claude Style Web UI</title>
+    <title>RAG Asistanı — Belgelerinizle sohbet edin</title>
     <!-- Google Fonts & Font Awesome Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Marked.js Markdown Parser -->
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <link rel="stylesheet" href="/static/style.css">
+    <!-- Markdown rendering and HTML sanitizing -->
+    <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+    <link rel="stylesheet" href="/static/style.css?v=16.1">
 </head>
 <body>
     <div class="app-layout">
-        <!-- SOL YAN MENÜ (SIDEBAR) -->
+        <!-- Sidebar -->
         <aside class="sidebar">
             <div class="sidebar-header">
                 <div class="brand">
                     <div class="brand-icon"><i class="fa-solid fa-brain"></i></div>
                     <div class="brand-text">
                         <span class="brand-title">RAG Asistanı</span>
-                        <span class="brand-version">v16 Web UI</span>
+                        <span class="brand-version">v16</span>
                     </div>
                 </div>
                 <button id="btn-new-chat" class="btn-new-chat" title="Yeni Sohbet Başlat">
@@ -31,39 +32,39 @@
                 </button>
             </div>
 
-            <!-- ARAMA KUTULU DÖKÜMAN SEÇİCİ KART -->
+            <!-- Document picker -->
             <div class="doc-selector-box">
-                <label><i class="fa-solid fa-file-pdf"></i> Aktif Döküman:</label>
+                <label><i class="fa-solid fa-file-pdf"></i> Aktif belge:</label>
                 <button id="btn-open-doc-modal" class="btn-doc-trigger">
                     <i class="fa-solid fa-folder-open"></i>
-                    <span id="selected-doc-text">Döküman Seçin...</span>
+                    <span id="selected-doc-text">Belge seçin</span>
                     <i class="fa-solid fa-magnifying-glass search-icon"></i>
                 </button>
             </div>
 
-            <!-- SOHBET GEÇMİŞİ LİSTESİ -->
+            <!-- Chat history -->
             <div class="history-section">
                 <div class="section-title">
                     <i class="fa-solid fa-clock-rotate-left"></i>
                     <span>Geçmiş Sohbetler</span>
                 </div>
                 <div id="session-list" class="session-list">
-                    <!-- JS Tarafından Yüklenecek -->
+                    <!-- Filled by app.js -->
                 </div>
             </div>
 
-            <!-- YAN MENÜ ALT BİLGİ -->
+            <!-- Server status -->
             <div class="sidebar-footer">
                 <div class="system-status">
-                    <span class="status-dot online"></span>
-                    <span class="status-text">intfloat/multilingual-e5-small</span>
+                    <span id="status-dot" class="status-dot"></span>
+                    <span id="status-text" class="status-text">Bağlanıyor...</span>
                 </div>
             </div>
         </aside>
 
-        <!-- ANA ÇALIŞMA ALANI (MAIN CONTENT) -->
+        <!-- Main content -->
         <main class="main-content">
-            <!-- ÜST KONTROL ÇUBUĞU (HEADER) -->
+            <!-- Header -->
             <header class="top-header">
                 <div class="header-left">
                     <button id="toggle-sidebar" class="btn-icon" title="Menüyü Gizle/Göster">
@@ -76,37 +77,41 @@
                 </div>
 
                 <div class="header-right">
-                    <!-- ÖZEL ŞIK MODEL SEÇİCİ (CUSTOM DROPDOWN - BROWSER STYLES OVERRIDDEN) -->
+                    <!-- Model picker -->
                     <div class="custom-model-wrapper">
                         <button id="btn-model-dropdown" class="btn-model-trigger">
                             <i class="fa-solid fa-microchip model-icon"></i>
-                            <span id="selected-model-text">Qwen 2.6 / 3.6 27B Instruct</span>
+                            <span id="selected-model-text">Modeller yükleniyor...</span>
                             <i class="fa-solid fa-chevron-down arrow-icon"></i>
                         </button>
                         
                         <div id="panel-model-dropdown" class="model-dropdown-panel hidden">
-                            <!-- JS Tarafından Render Edilecek -->
+                            <!-- Filled by app.js -->
                         </div>
                     </div>
                 </div>
             </header>
 
-            <!-- SOHBET MESAJ ALANI (CANVAS) -->
+            <div id="offline-banner" class="offline-banner hidden" role="alert">
+                Sunucu kapalı. Terminalde <code>python main.py</code> komutunu çalıştırın, bağlantı kendiliğinden geri gelir.
+            </div>
+
+            <!-- Messages -->
             <div id="chat-messages" class="chat-messages">
-                <!-- KARŞILAMA VE BAŞLANGIÇ EKRANI -->
+                <!-- Welcome screen -->
                 <div id="welcome-screen" class="welcome-screen">
-                    <div class="welcome-icon"><i class="fa-solid fa-sparkles"></i></div>
+                    <div class="welcome-icon"><i class="fa-solid fa-comments"></i></div>
                     <h2>RAG Asistanı'na Hoş Geldiniz</h2>
-                    <p>Lütfen sol taraftan bir döküman seçin ve hemen soru sormaya başlayın.</p>
+                    <p>Lütfen sol taraftan bir belge yükleyin veya seçin, sonra sorunuzu yazın.</p>
                     <div class="feature-pills">
-                        <div class="pill"><i class="fa-solid fa-bolt"></i> ~4x Hızlı E5-Small Vector Search</div>
-                        <div class="pill"><i class="fa-solid fa-shield-halved"></i> %100 Yerel Veri Gizliliği</div>
+                        <div class="pill"><i class="fa-solid fa-bolt"></i> Anlam ve anahtar kelime araması</div>
+                        <div class="pill"><i class="fa-solid fa-quote-left"></i> Sayfa numaralı kaynaklar</div>
                         <div class="pill"><i class="fa-solid fa-database"></i> Kalıcı Sohbet Geçmişi</div>
                     </div>
                 </div>
             </div>
 
-            <!-- GİRDİ ALANI (INPUT CONTAINER) -->
+            <!-- Input -->
             <div class="input-container">
                 <div class="input-box">
                     <textarea id="user-input" placeholder="Seçilen belge hakkında bir soru sorun veya '/web <sorgu>' yazın..." rows="1"></textarea>
@@ -122,34 +127,40 @@
                     </div>
                 </div>
                 <div class="input-footnote">
-                    <span>RAG v16 • HTTPS AES-256 Secured • Verileriniz bilgisayarınızdan dışarı çıkarılmaz.</span>
+                    <span>Belgeler bu sunucuda saklanır. Sorunuz ve ilgili belge parçaları cevap üretmek için Groq'a gönderilir.</span>
                 </div>
             </div>
         </main>
     </div>
 
-    <!-- DÖKÜMAN ARAMA MODALİ (SEARCHABLE DOCUMENT MODAL) -->
+    <!-- Document dialog -->
     <div id="modal-doc-search" class="modal-overlay hidden">
         <div class="modal-card">
             <div class="modal-header">
                 <div class="modal-title">
                     <i class="fa-solid fa-folder-open"></i>
-                    <span>Döküman Ara & Seç</span>
+                    <span>Belge yükle veya seç</span>
                 </div>
                 <button id="btn-close-doc-modal" class="btn-close-modal"><i class="fa-solid fa-xmark"></i></button>
             </div>
             
+            <div class="upload-row">
+                <button type="button" id="btn-upload" class="btn-upload"><i class="fa-solid fa-upload"></i> Belge yükle (PDF, DOCX, PPTX)</button>
+                <input type="file" id="input-upload" accept=".pdf,.docx,.pptx" hidden>
+                <div id="upload-status" class="upload-status" role="status"></div>
+            </div>
+
             <div class="modal-search-box">
                 <i class="fa-solid fa-magnifying-glass"></i>
-                <input type="text" id="input-search-doc" placeholder="Döküman adı veya klasör ara (örn: KPSS, Yazılım, PDF)..." autocomplete="off" />
+                <input type="text" id="input-search-doc" placeholder="Belge adı ara..." autocomplete="off" />
             </div>
 
             <div id="doc-modal-list" class="doc-modal-list">
-                <!-- JS Tarafından Kartlar Listelenecek -->
+                <!-- Filled by app.js -->
             </div>
         </div>
     </div>
 
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=16.1"></script>
 </body>
 </html>

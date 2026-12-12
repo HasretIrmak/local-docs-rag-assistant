@@ -1,4 +1,5 @@
 :root {
+    color-scheme: dark;
     --bg-dark: #0f0f11;
     --bg-sidebar: #17171c;
     --bg-card: #1e1e24;
@@ -376,6 +377,41 @@ body {
     flex-direction: column;
     gap: 6px;
     z-index: 100;
+}
+
+.model-dropdown-panel {
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+.model-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.btn-refresh-models {
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+
+.btn-refresh-models:disabled {
+    opacity: 0.5;
+    cursor: wait;
+}
+
+.model-panel-error {
+    padding: 6px 8px;
+    font-size: 11px;
+    color: #f59e0b;
 }
 
 .model-dropdown-panel.hidden {
@@ -878,3 +914,36 @@ textarea {
     font-size: 11px;
     color: var(--text-muted);
 }
+
+/* Uploads, server status and errors */
+.upload-row { padding: 14px 20px 0; }
+.btn-upload {
+    width: 100%;
+    padding: 12px;
+    border: 1px dashed var(--accent-primary);
+    border-radius: 10px;
+    background: rgba(139, 92, 246, 0.1);
+    color: var(--text-primary);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-upload:hover { background: rgba(139, 92, 246, 0.2); }
+.btn-upload:disabled, .btn-send:disabled { opacity: 0.5; cursor: wait; }
+.upload-status { padding-top: 8px; font-size: 12px; color: var(--text-secondary); }
+.upload-status:empty { display: none; }
+.doc-empty { padding: 16px; text-align: center; font-size: 13px; color: var(--text-secondary); }
+.error-text { color: #f87171; }
+.pending-text { font-size: 12px; color: var(--text-muted); }
+.offline-banner {
+    padding: 10px 20px;
+    background: #7f1d1d;
+    color: #fee2e2;
+    font-size: 13px;
+    text-align: center;
+}
+.offline-banner.hidden { display: none; }
+.status-dot:not(.online) { background-color: #ef4444; }
+.sidebar.collapsed { margin-left: calc(-1 * var(--sidebar-width)); }
+.switch-badge { background-color: rgba(139, 92, 246, 0.15); color: #a78bfa; border-color: rgba(139, 92, 246, 0.4); }
+.citation-item { margin-bottom: 10px; }

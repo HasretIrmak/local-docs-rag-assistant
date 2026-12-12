@@ -1,0 +1,17 @@
+services:
+  rag:
+    build: .
+    image: local-docs-rag-assistant
+    # The API key is passed at run time and never stored in the image.
+    env_file: .env
+    ports:
+      # Reachable from this computer only: the app has no login.
+      - "127.0.0.1:${RAG_PORT:-8000}:8000"
+    environment:
+      RAG_PORT: "8000"  # inside the container
+    volumes:
+      - rag_data:/data  # uploads, index and chat history survive updates
+    restart: unless-stopped
+
+volumes:
+  rag_data:

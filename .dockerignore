@@ -1,0 +1,16 @@
+.git
+.github
+.env
+.groq_key
+*.key
+.venv
+venv
+__pycache__
+.pytest_cache
+.ruff_cache
+chat_history.db
+vectordb_cache
+uploads
+tests
+docs
+*.md

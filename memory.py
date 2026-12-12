@@ -1,35 +1,39 @@
-from typing import List, Tuple
-from config import GENEL_BILGI_TETIKLEYICILER
+"""Conversation memory helpers."""
+from typing import Any, Dict, List, Tuple
+
+from config import GENERAL_KNOWLEDGE_TRIGGERS
+
+Turn = Tuple[str, str]
+PRONOUNS = {
+    "bu", "bunu", "bunun", "bunlar", "bunları", "o", "onu", "onun", "onlar", "onları", "şunu", "şunlar",
+    "it", "its", "this", "that", "they", "them", "these", "those", "he", "she", "him", "her",
+}
 
 
-def sohbet_gecmisi_metin_olustur(sohbet_gecmisi: List[Tuple[str, str]], max_tur: int = 3) -> str:
-    if not sohbet_gecmisi:
-        return ""
-    
-    son_tur = sohbet_gecmisi[-max_tur:]
-    satirlar = []
-    for s, c in son_tur:
-        c_kisa = c[:250] + "..." if len(c) > 250 else c
-        satirlar.append(f"Kullanıcı: {s}")
-        satirlar.append(f"Asistan: {c_kisa}")
-    return "\n".join(satirlar)
+def pair_turns(messages: List[Dict[str, Any]]) -> List[Turn]:
+    """Group messages into (question, answer); unanswered questions are skipped."""
+    return [
+        (message["content"], reply["content"])
+        for message, reply in zip(messages, messages[1:])
+        if message["role"] == "user" and reply["role"] == "assistant"
+    ]
 
 
-def sorgu_baglamsallastir(soru: str, sohbet_gecmisi: List[Tuple[str, str]]) -> str:
-    if not sohbet_gecmisi:
-        return soru
-
-    zamirler = ["bu", "bunu", "bunlar", "bunları", "o", "onu", "onlar", "onları", "şunu", "şunlar", "buradaki", "orda"]
-    soru_kelimeleri = soru.lower().split()
-    
-    zamir_var_mi = any(z in soru_kelimeleri for z in zamirler)
-    if zamir_var_mi:
-        son_soru, _ = sohbet_gecmisi[-1]
-        return f"{son_soru} baglaminda: {soru}"
-        
-    return soru
+def format_history(turns: List[Turn], max_turns: int = 3) -> str:
+    lines = []
+    for question, answer in turns[-max_turns:]:
+        lines.append(f"User: {question[:250]}")
+        lines.append(f"Assistant: {answer[:250]}{'...' if len(answer) > 250 else ''}")
+    return "\n".join(lines)
 
 
-def genel_bilgi_istegi_mi(soru: str) -> bool:
-    soru_l = soru.lower()
-    return any(t in soru_l for t in GENEL_BILGI_TETIKLEYICILER)
+def contextualize_question(question: str, turns: List[Turn]) -> str:
+    """Prepend the previous question when the new one refers back to it."""
+    if turns and PRONOUNS.intersection(question.lower().replace("?", " ").split()):
+        return f"{turns[-1][0]} {question}"
+    return question
+
+
+def is_general_knowledge_request(question: str) -> bool:
+    text = question.lower()
+    return any(trigger in text for trigger in GENERAL_KNOWLEDGE_TRIGGERS)
