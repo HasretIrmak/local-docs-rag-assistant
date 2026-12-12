@@ -4,211 +4,187 @@ Secrets and environment-specific settings come from environment variables,
 optionally loaded from a local, git-ignored ``.env`` file (see ``.env.example``).
 Nothing in this file is secret.
 """
+import logging
 import os
+import sys
 from pathlib import Path
 from typing import List
 
-# --------------------------------------------------------------------------- #
-# Paths
-# --------------------------------------------------------------------------- #
+from dotenv import load_dotenv
+
+# Log lines may contain Turkish characters. When output is piped or redirected on
+# Windows, the default code page (e.g. cp1254) cannot encode all of them and
+# writing would crash the app.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "chat_history.db"
+load_dotenv(BASE_DIR / ".env")  # real environment variables win
 
 
-# --------------------------------------------------------------------------- #
-# Environment loading
-# --------------------------------------------------------------------------- #
 def _clean(value: str) -> str:
     return value.strip(" \"'\t\r\n")
 
 
-def _load_dotenv(path: Path) -> None:
-    """Minimal .env loader (one KEY=VALUE per line). Real environment variables win."""
-    if not path.is_file():
-        return
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, _, value = line.partition("=")
-        name = name.strip().removeprefix("export ").strip()
-        if name:
-            os.environ.setdefault(name, _clean(value))
+def _env(name: str, default: str = "") -> str:
+    return _clean(os.getenv(name, "")) or default
 
 
-def _load_legacy_key_file(path: Path) -> None:
-    """Backward compatibility: a ``.groq_key`` file containing just the key."""
-    if os.getenv("GROQ_API_KEY") or not path.is_file():
-        return
-    try:
-        text = _clean(path.read_text(encoding="utf-8"))
-    except OSError:
-        return
-    if text.startswith("GROQ_API_KEY="):
-        text = _clean(text.split("=", 1)[1])
-    if text.startswith("gsk_"):
-        os.environ["GROQ_API_KEY"] = text
-
-
-def groq_keys_getir() -> List[str]:
-    """Return the configured Groq API keys (read-only; never writes to disk).
-
-    Lookup order: real environment variable -> ``.env`` -> legacy ``.groq_key``.
-    ``GROQ_API_KEY`` may hold several comma-separated keys, and additional keys
-    can be supplied as ``GROQ_API_KEY_2``, ``GROQ_API_KEY_3`` ...
-    """
-    _load_dotenv(BASE_DIR / ".env")
-    _load_legacy_key_file(BASE_DIR / ".groq_key")
-
-    raw = _clean(os.getenv("GROQ_API_KEY", ""))
-    if not raw:
-        return []
-    keys = [k for k in (_clean(part) for part in raw.split(",")) if k]
-
-    i = 2
-    while True:
-        extra = _clean(os.getenv(f"GROQ_API_KEY_{i}", ""))
-        if extra and extra not in keys:
-            keys.append(extra)
-            i += 1
-        else:
-            break
-    return keys
-
-
-GROQ_API_KEYS = groq_keys_getir()
-GROQ_API_KEY = GROQ_API_KEYS[0] if GROQ_API_KEYS else ""
+def _env_flag(name: str, default: bool) -> bool:
+    return _env(name, "1" if default else "0").lower() in {"1", "true", "yes", "on"}
 
 
 # --------------------------------------------------------------------------- #
-# LLM models
+# Application
+# --------------------------------------------------------------------------- #
+HOST = _env("RAG_HOST", "127.0.0.1")
+PORT = int(_env("RAG_PORT", "8000"))
+OPEN_BROWSER = _env_flag("RAG_OPEN_BROWSER", True)
+DEBUG_MODE = _env_flag("RAG_DEBUG", False)
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
+logging.getLogger("rag").setLevel(logging.DEBUG if DEBUG_MODE else logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# --------------------------------------------------------------------------- #
+# Storage
+# --------------------------------------------------------------------------- #
+DATA_DIR = Path(_env("RAG_DATA_DIR", str(BASE_DIR))).resolve()
+DB_PATH = DATA_DIR / "chat_history.db"
+CACHE_DIR = DATA_DIR / "vectordb_cache"
+UPLOAD_DIR = DATA_DIR / "uploads"
+DEMO_DIR = BASE_DIR / "demo"
+MAX_UPLOAD_MB = int(_env("RAG_MAX_UPLOAD_MB", "100"))
+
+# Opt-in: also list documents found in Desktop, Documents and Downloads.
+SCAN_LOCAL_FOLDERS = _env_flag("RAG_SCAN_LOCAL_FOLDERS", False)
+
+
+# --------------------------------------------------------------------------- #
+# LLM
 #
 # Hosted model catalogs change often (models get deprecated and replaced), so
-# nothing here is hard-wired: override the primary model and the fallback order
-# with RAG_GROQ_MODEL / RAG_FALLBACK_MODELS (comma-separated) in your .env.
+# nothing here is hard-wired: the UI lists the models that are live on Groq right
+# now, and a retired model is replaced automatically (see llm.py). Override the
+# primary model and the fallback order with RAG_GROQ_MODEL / RAG_FALLBACK_MODELS
+# (comma-separated) in your .env.
 # See Groq's list of active models: https://console.groq.com/docs/models
 # --------------------------------------------------------------------------- #
-DEFAULT_MODEL = "qwen/qwen3.6-27b"
-DEFAULT_FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+def get_groq_key() -> str:
+    """Return the Groq API key, re-reading .env so a key added later is picked up."""
+    load_dotenv(BASE_DIR / ".env")
+    return _env("GROQ_API_KEY")
 
-GROQ_MODEL = _clean(os.getenv("RAG_GROQ_MODEL", DEFAULT_MODEL)) or DEFAULT_MODEL
 
-_fallback_env = os.getenv("RAG_FALLBACK_MODELS")
-if _fallback_env is not None:
-    FALLBACK_MODELS = [m for m in (_clean(x) for x in _fallback_env.split(",")) if m]
-else:
-    FALLBACK_MODELS = list(DEFAULT_FALLBACK_MODELS)
-
+GROQ_MODEL = _env("RAG_GROQ_MODEL", "qwen/qwen3.8-27b")
+FALLBACK_MODELS: List[str] = [
+    m for m in map(_clean, os.getenv("RAG_FALLBACK_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",")) if m
+]
 # Primary model first, then fallbacks, without duplicates.
 MODEL_CHAIN = list(dict.fromkeys([GROQ_MODEL] + FALLBACK_MODELS))
-HIGH_QUALITY_MODELS = MODEL_CHAIN  # backward-compatible alias
 
-
-class _ModelDescriptions(dict):
-    """Known models get a friendly description; unknown ones get a generic one."""
-
-    def __missing__(self, key):
-        return {"name": key, "badge": "🔧 ÖZEL MODEL", "desc": "Kullanıcı tarafından yapılandırılmış model."}
-
-
-MODEL_DESCRIPTIONS = _ModelDescriptions({
-    "qwen/qwen3.6-27b": {
-        "name": "Qwen 3.6 27B",
-        "badge": "🌟 VARSAYILAN / EN İYİ KALİTE",
-        "desc": "Güçlü Türkçe anlama, yüksek akıl yürütme, derin analiz ve mantıksal doğruluk."
+# Optional friendly labels; badge and desc are keys in messages.py. Models without an
+# entry are described from the live metadata Groq returns, so new models need no code change.
+MODEL_DESCRIPTIONS = {
+    "qwen/qwen3.8-27b": {
+        "name": "Qwen 3.8 27B",
+        "badge": "badge_multilingual",
+        "desc": "desc_multilingual"
     },
     "openai/gpt-oss-120b": {
         "name": "OpenAI GPT-OSS 120B",
-        "badge": "🧠 MANTIK & MUHAKEME",
-        "desc": "Büyük açık ağırlıklı model. Karmaşık sorular ve uzun analizler için güçlü yedek."
+        "badge": "badge_reasoning",
+        "desc": "desc_reasoning"
     },
     "openai/gpt-oss-20b": {
         "name": "OpenAI GPT-OSS 20B",
-        "badge": "🚀 HIZLI / HAFİF",
-        "desc": "Düşük gecikmeli, hafif ve hızlı yedek model."
+        "badge": "badge_fast",
+        "desc": "desc_fast"
     },
-})
+}
 
+# How long the live model list is cached before Groq is asked again.
+MODEL_CATALOG_TTL_SECONDS = 600
+# Models with a smaller context window cannot fit the prompt plus the answer.
+MIN_MODEL_CONTEXT = 8192
+MAX_ANSWER_TOKENS = 4096
+LLM_TIMEOUT_SECONDS = 60
+STOP_WORDS = ["<|im_end|>"]
+
+# Free Groq plans allow about 8K tokens per minute and model, and the answer budget
+# counts towards that, so the prompt has to stay small.
+MAX_CONTEXT_CHARS = 7000
+MAX_QUESTION_CHARS = 4000
+
+# --------------------------------------------------------------------------- #
+# Documents and retrieval
+# --------------------------------------------------------------------------- #
 EMBEDDING_MODEL = "intfloat/multilingual-e5-small"
+# E5 models are trained with these prefixes.
+QUERY_PREFIX = "query: "
+PASSAGE_PREFIX = "passage: "
+BATCH_SIZE = 32
 
-SEARXNG_URLS = [
-    os.getenv("SEARXNG_URL", "https://searx.be").strip(),
-    "https://searx.space",
-    "https://searx.fyi",
-    "https://searx.si"
-]
+# Language of scanned pages: a Windows OCR language pack, or Tesseract data on Linux.
+OCR_LANGUAGE = _env("RAG_OCR_LANGUAGE", "tr")
 
-DEBUG_MODE = os.getenv("RAG_DEBUG", "0") == "1"
-SHOW_RETRIEVED_CHUNKS = os.getenv("RAG_SHOW_CHUNKS", "1") != "0"
-
-# --------------------------------------------------------------------------- #
-# Retrieval
-# --------------------------------------------------------------------------- #
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150
 
 SEMANTIC_TOP_K = 10
-BM25_TOP_K = 10
-FINAL_TOP_K = 4
-
+FINAL_TOP_K = 5
 SEMANTIC_WEIGHT = 0.65
 KEYWORD_WEIGHT = 0.35
 
-MIN_FINAL_SCORE = 0.05
-RELEVANCE_THRESHOLD = 0.35
-BATCH_SIZE = 32
+# Minimum cosine similarity of the best chunk. Below it the question is treated as
+# unrelated to the document and no LLM call is made. E5 scores are compressed: in our
+# measurements relevant questions scored 0.75-0.92 (lowest when the question and the
+# document are in different languages) and unrelated ones 0.71-0.82. The ranges overlap,
+# so this only filters clear misses; the prompt handles the rest.
+RELEVANCE_THRESHOLD = float(_env("RAG_RELEVANCE_THRESHOLD", "0.73"))
 
-STOP_WORDS = ["<|im_end|>", "User:", "Assistant:"]
+SEARXNG_URLS = [
+    _env("SEARXNG_URL", "https://searx.be"),
+    "https://searx.space",
+    "https://searx.fyi",
+    "https://searx.si",
+]
 
 # --------------------------------------------------------------------------- #
-# Turkish intent triggers
+# Intent triggers (matched against the lower-cased question)
 # --------------------------------------------------------------------------- #
-GENEL_BILGI_TETIKLEYICILER = [
-    "belgede yer almıyor", "belgede yok", "belgede geçmiyor",
-    "kendi bilginle", "genel bilginle", "genel kültürünle",
-    "dış bilgi", "genel olarak açıkla", "yine de açıkla", "yine de anlat",
-    "belgede olmasa da", "genel yapay zeka", "bağlam dışı", "bağlam dışında",
-    "belgeden bağımsız", "belge dışı", "belge dışında", "genel açıkla"
+GENERAL_KNOWLEDGE_TRIGGERS = [
+    "kendi bilginle", "genel bilginle", "genel kültürünle", "dış bilgi",
+    "belgede olmasa da", "bağlam dışı", "belgeden bağımsız", "belge dışı",
+    "your own knowledge", "general knowledge", "outside the document",
 ]
 
-OZETLEME_TETIKLEYICILER = [
-    "özetle", "ozetle", "özeti nedir", "ozeti nedir",
-    "dokümanı özetle", "dokumani ozetle", "pdfi özetle", "pdfi ozetle",
-    "pdf'i özetle", "pdf'i ozetle", "konusu nedir", "konusu ne",
-    "genel olarak özetle", "detaylı özetle", "bana özetle",
-    "kitabı özetle", "kitabi ozetle", "belgeyi özetle"
+SUMMARY_TRIGGERS = [
+    "özetle", "ozetle", "özeti", "ozeti", "özet çıkar", "konusu ne", "genel olarak ne",
+    "summarize", "summarise", "summary", "overview",
+    "what is this document about", "what is this about", "what is the document about",
 ]
 
-SONRAKI_SAYFA_TETIKLEYICILER = [
-    "diğer sayfaya geç", "diger sayfaya gec", "diğer sayfa", "diger sayfa",
-    "sonraki sayfa", "sonraki sayfaya geç", "devam et", "ilerle",
-    "bir sonraki sayfa", "sonraki sayfayı anlat"
+AUTO_WEB_TRIGGERS = [
+    "en son", "güncel", "son haber", "en yeni", "fiyatı", "bugün", "kaç tl",
+    "kim kazandı", "son durum", "yeni çıkan", "hava durumu", "dolar kaç", "euro kaç", "borsa",
+    "latest", "today", "current price", "weather",
 ]
 
-SAYI_KELIMELERI = {
-    "ilk": 1, "birinci": 1, "1.": 1, "1": 1,
-    "ikinci": 2, "2.": 2, "2": 2,
-    "üçüncü": 3, "ucuncu": 3, "3.": 3, "3": 3,
-    "dördüncü": 4, "dorduncu": 4, "4.": 4, "4": 4,
-    "beşinci": 5, "besinci": 5, "5.": 5, "5": 5,
-    "altıncı": 6, "altinci": 6, "6.": 6, "6": 6,
-    "yedinci": 7, "7.": 7, "7": 7,
-    "sekizinci": 8, "8.": 8, "8": 8,
-    "dokuzuncu": 9, "9.": 9, "9": 9,
-    "onuncu": 10, "10.": 10, "10": 10,
+ORDINALS = {
+    "ilk": 1, "birinci": 1, "ikinci": 2, "üçüncü": 3, "dördüncü": 4, "beşinci": 5,
+    "altıncı": 6, "yedinci": 7, "sekizinci": 8, "dokuzuncu": 9, "onuncu": 10,
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
 }
 
-LANG_LABELS = {
-    "tr": "Türkçe", "en": "İngilizce", "de": "Almanca", "fr": "Fransızca",
-    "es": "İspanyolca", "it": "İtalyanca", "ar": "Arapça", "zh-cn": "Çince",
-    "ja": "Japonca", "ru": "Rusça",
+ENGLISH_INDICATORS = {
+    "the", "is", "are", "were", "what", "who", "when", "where", "why", "how", "which", "does", "did", "do",
+    "of", "and", "this", "summarize", "summarise", "explain", "list", "tell", "can", "describe",
 }
 
 TURKISH_INDICATORS = {
     "nedir", "ne", "açıkla", "özetle", "detaylı", "nasıl", "neden", "mı", "mi", "mu", "mü",
-    "acikla", "ozetle", "nelerdir", "kaç", "hangi", "var", "yok", "içeriği", "hakkında", "fiyatlar", "artar"
+    "acikla", "ozetle", "nelerdir", "kaç", "kac", "hangi", "var", "yok", "içeriği", "hakkında",
+    "bu", "ve", "kim", "kimdir", "nerede", "bana", "belgede", "kitapta", "anlat", "nasil",
 }
