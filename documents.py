@@ -6,6 +6,7 @@ from typing import BinaryIO, Dict, List, Optional
 
 from config import DEMO_DIR, MAX_UPLOAD_MB, SCAN_LOCAL_FOLDERS, UPLOAD_DIR
 from embeddings import file_hash
+from messages import t
 from preprocessing import SUPPORTED_EXTENSIONS, DocumentError
 
 # Dependency folders hold no user documents but can make a scan take minutes.
@@ -45,7 +46,7 @@ def save_upload(filename: str, stream: BinaryIO) -> Path:
     suffix = Path(name).suffix.lower()
     stem = Path(name).stem[:120]
     if suffix not in SUPPORTED_EXTENSIONS or not stem:
-        raise DocumentError("Yalnızca PDF, DOCX ve PPTX dosyaları yüklenebilir.")
+        raise DocumentError(t("upload_type"))
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     partial = UPLOAD_DIR / f".{os.urandom(8).hex()}.part"
@@ -55,10 +56,10 @@ def save_upload(filename: str, stream: BinaryIO) -> Path:
             while block := stream.read(1024 * 1024):
                 size += len(block)
                 if size > MAX_UPLOAD_MB * 1024 * 1024:
-                    raise DocumentError(f"Dosya çok büyük (en fazla {MAX_UPLOAD_MB} MB).")
+                    raise DocumentError(t("upload_size", limit=MAX_UPLOAD_MB))
                 out.write(block)
         if size == 0:
-            raise DocumentError("Dosya boş.")
+            raise DocumentError(t("upload_empty"))
 
         target = UPLOAD_DIR / f"{stem}{suffix}"
         number = 2

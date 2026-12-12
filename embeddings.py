@@ -8,6 +8,7 @@ from pathlib import Path
 from langchain_chroma import Chroma
 
 from config import BATCH_SIZE, CACHE_DIR, EMBEDDING_MODEL, PASSAGE_PREFIX, QUERY_PREFIX
+from messages import t
 from preprocessing import DocumentError, load_document, split_documents
 
 logger = logging.getLogger("rag.embeddings")
@@ -83,7 +84,7 @@ def _open_or_build_index(path: Path) -> Chroma:
             store.add_documents(chunks[i:i + BATCH_SIZE])
     except Exception as e:
         logger.exception("Indexing %s failed", path.name)
-        raise DocumentError("Belge indekslenemedi. Ayrıntılar sunucu günlüğünde.") from e
+        raise DocumentError(t("index_failed")) from e
     building.unlink()
     logger.info("Indexed %s", path.name)
     return store

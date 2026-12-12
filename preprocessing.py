@@ -8,6 +8,7 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from config import CHUNK_OVERLAP, CHUNK_SIZE
+from messages import t
 from ocr import ocr_available, ocr_pdf_page
 
 logger = logging.getLogger("rag.documents")
@@ -96,12 +97,12 @@ def load_document(path: Path) -> List[Document]:
     extension = path.suffix.lower()
     loader = _LOADERS.get(extension)
     if loader is None:
-        raise DocumentError(f"Desteklenmeyen dosya formatı: {extension or path.name}")
+        raise DocumentError(t("unsupported_format", name=extension or path.name))
     try:
         raw_docs = loader(path)
     except Exception as e:
         logger.warning("Could not read %s: %s: %s", path.name, type(e).__name__, e)
-        raise DocumentError("Dosya okunamadı. Bozuk veya parola korumalı olabilir.") from e
+        raise DocumentError(t("unreadable")) from e
 
     docs = []
     for doc in raw_docs:
@@ -109,10 +110,8 @@ def load_document(path: Path) -> List[Document]:
         if text:
             docs.append(Document(page_content=text, metadata=dict(doc.metadata)))
     if not docs:
-        message = "Bu belgede okunabilir metin bulunamadı."
-        if extension == ".pdf" and not ocr_available():
-            message += " Belge taranmış görünüyor ve bu sistemde OCR desteği yok."
-        raise DocumentError(message)
+        needs_ocr = extension == ".pdf" and not ocr_available()
+        raise DocumentError(t("no_text_no_ocr" if needs_ocr else "no_text"))
     return docs
 
 

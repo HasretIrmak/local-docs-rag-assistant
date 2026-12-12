@@ -20,6 +20,7 @@ from config import (
     STOP_WORDS,
     get_groq_key,
 )
+from messages import t
 
 logger = logging.getLogger("rag.llm")
 
@@ -45,18 +46,18 @@ def describe_model(model: Dict[str, Any]) -> Dict[str, str]:
     known = MODEL_DESCRIPTIONS.get(model["id"], {})
     details = []
     if model.get("context_window"):
-        details.append(f"{model['context_window'] // 1024}K bağlam")
+        details.append(t("model_context", size=model["context_window"] // 1024))
     pricing = model.get("pricing") or {}
     try:
         price_in, price_out = (float(pricing[k]) * 1_000_000 for k in ("prompt", "completion"))
-        details.append(f"1M token: ${price_in:.2f} giriş / ${price_out:.2f} çıkış")
+        details.append(t("model_price", input=price_in, output=price_out))
     except (KeyError, TypeError, ValueError):
         pass
     return {
         "id": model["id"],
         "name": known.get("name") or model.get("name") or model["id"],
-        "badge": known.get("badge") or model.get("owned_by") or "GROQ",
-        "desc": " ".join(filter(None, [known.get("desc"), " • ".join(details)])) or model["id"],
+        "badge": (t(known["badge"]) if known else None) or model.get("owned_by") or "GROQ",
+        "desc": " ".join(filter(None, [t(known["desc"]) if known else None, " • ".join(details)])) or model["id"],
     }
 
 
@@ -66,7 +67,7 @@ class GroqLLMClient:
         self.preferred_model = model_name
         self.groq_client = None
         self.catalog: Dict[str, Dict[str, Any]] = {}  # live chat models by id
-        self.catalog_error: Optional[str] = None
+        self.catalog_error: Optional[str] = None  # key in messages.py
         self._catalog_checked_at: Optional[float] = None
         self.refresh_catalog()
 
@@ -84,7 +85,7 @@ class GroqLLMClient:
     def refresh_catalog(self, force: bool = False) -> None:
         """Ask Groq which models are live. Keeps the last known list if that fails."""
         if not self._ensure_client():
-            self.catalog_error = "GROQ_API_KEY bulunamadı. Anahtarınızı .env dosyasına ekleyin."
+            self.catalog_error = "key_missing"
             return
         now = time.monotonic()
         if (not force and self._catalog_checked_at is not None
@@ -96,8 +97,8 @@ class GroqLLMClient:
         except Exception as e:
             status = getattr(e, "status_code", None)
             self.catalog_error = (
-                "Groq API anahtarı geçersiz." if status == 401
-                else "Groq model listesi alınamadı, son bilinen liste gösteriliyor."
+                "key_invalid" if status == 401
+                else "models_unavailable"
             )
             logger.warning("Could not fetch the Groq model list: %s (status=%s)", type(e).__name__, status)
             return
@@ -134,7 +135,7 @@ class GroqLLMClient:
         "done" (with the model that answered) or "error".
         """
         if not self._ensure_client():
-            yield {"type": "error", "content": "GROQ_API_KEY bulunamadı. Anahtarınızı .env dosyasına ekleyin."}
+            yield {"type": "error", "content": t("key_missing")}
             return
 
         self.refresh_catalog()
@@ -177,13 +178,13 @@ class GroqLLMClient:
                 if emitted:
                     yield {"type": "reset"}
                 if getattr(e, "status_code", None) == 401:
-                    yield {"type": "error", "content": "Groq API anahtarı geçersiz. .env dosyasını kontrol edin."}
+                    yield {"type": "error", "content": t("key_invalid")}
                     return
 
         if getattr(last_error, "status_code", None) == 429:
-            message = "Groq kullanım limiti doldu. Bir dakika bekleyip tekrar deneyin."
+            message = t("rate_limited")
         else:
-            message = "Hiçbir model cevap veremedi. Model menüsünden başka bir model seçip tekrar deneyin."
+            message = t("all_models_failed")
         yield {"type": "error", "content": message}
 
     def _switch_event(self, requested: str, model: str) -> Dict[str, str]:
@@ -192,10 +193,7 @@ class GroqLLMClient:
             "type": "model_switched",
             "original_model": requested,
             "switched_model": model,
-            "reason": (
-                "Seçilen model artık Groq'ta bulunmuyor." if retired
-                else "Seçilen modele ulaşılamadı veya limiti doldu."
-            ),
+            "reason": t("model_retired" if retired else "model_unreachable"),
         }
 
 

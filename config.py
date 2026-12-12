@@ -84,23 +84,23 @@ FALLBACK_MODELS: List[str] = [
 # Primary model first, then fallbacks, without duplicates.
 MODEL_CHAIN = list(dict.fromkeys([GROQ_MODEL] + FALLBACK_MODELS))
 
-# Optional friendly labels (shown in the UI). Models without an entry are described
-# from the live metadata Groq returns, so new models need no code change.
+# Optional friendly labels; badge and desc are keys in messages.py. Models without an
+# entry are described from the live metadata Groq returns, so new models need no code change.
 MODEL_DESCRIPTIONS = {
     "qwen/qwen3.8-27b": {
         "name": "Qwen 3.8 27B",
-        "badge": "🌟 ÇOK DİLLİ",
-        "desc": "Çok dilli, akıl yürütebilen model."
+        "badge": "badge_multilingual",
+        "desc": "desc_multilingual"
     },
     "openai/gpt-oss-120b": {
         "name": "OpenAI GPT-OSS 120B",
-        "badge": "🧠 MUHAKEME",
-        "desc": "Büyük açık ağırlıklı model. Karmaşık sorular ve uzun analizler için."
+        "badge": "badge_reasoning",
+        "desc": "desc_reasoning"
     },
     "openai/gpt-oss-20b": {
         "name": "OpenAI GPT-OSS 20B",
-        "badge": "🚀 HIZLI / HAFİF",
-        "desc": "Düşük gecikmeli, hafif ve hızlı model."
+        "badge": "badge_fast",
+        "desc": "desc_fast"
     },
 }
 
@@ -139,9 +139,10 @@ KEYWORD_WEIGHT = 0.35
 
 # Minimum cosine similarity of the best chunk. Below it the question is treated as
 # unrelated to the document and no LLM call is made. E5 scores are compressed: in our
-# measurements relevant questions scored 0.78-0.92 and unrelated ones 0.72-0.81. The
-# ranges overlap, so this only filters clear misses; the prompt handles the rest.
-RELEVANCE_THRESHOLD = float(_env("RAG_RELEVANCE_THRESHOLD", "0.77"))
+# measurements relevant questions scored 0.75-0.92 (lowest when the question and the
+# document are in different languages) and unrelated ones 0.71-0.82. The ranges overlap,
+# so this only filters clear misses; the prompt handles the rest.
+RELEVANCE_THRESHOLD = float(_env("RAG_RELEVANCE_THRESHOLD", "0.73"))
 
 SEARXNG_URLS = [
     _env("SEARXNG_URL", "https://searx.be"),

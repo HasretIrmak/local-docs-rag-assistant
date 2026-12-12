@@ -947,3 +947,19 @@ textarea {
 .sidebar.collapsed { margin-left: calc(-1 * var(--sidebar-width)); }
 .switch-badge { background-color: rgba(139, 92, 246, 0.15); color: #a78bfa; border-color: rgba(139, 92, 246, 0.4); }
 .citation-item { margin-bottom: 10px; }
+.header-right { display: flex; align-items: center; gap: 10px; }
+.btn-language {
+    padding: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn-language:hover { color: var(--text-primary); }
+.modal-card .upload-row { padding-bottom: 14px; }
+.btn-upload i, .doc-folder i, .btn-refresh-models i { margin-right: 6px; }
+.citation-header .fa-quote-left { margin-right: 6px; }

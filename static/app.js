@@ -26,7 +26,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const statusText = document.getElementById("status-text");
     const offlineBanner = document.getElementById("offline-banner");
 
-    const FALLBACK_BADGE = '<div class="fallback-badge"><i class="fa-solid fa-triangle-exclamation"></i> <span>Belgeden değil, genel bilgiden</span></div>';
+    // Also the name stored in the database for chats without a document.
+    const GENERAL_MODE_NAME = "Genel AI & Web Araması";
+    const fallbackBadge = () => `<div class="fallback-badge"><i class="fa-solid fa-triangle-exclamation"></i> <span>${t("general_badge")}</span></div>`;
 
     // State Variables
     let currentSessionId = null;
@@ -45,6 +47,7 @@ document.addEventListener("DOMContentLoaded", () => {
     init();
 
     async function init() {
+        applyTranslations();
         setupEventListeners();
         await Promise.all([loadModels(), loadDocuments(), loadSessions()]);
         await checkHealth();
@@ -54,6 +57,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function setupEventListeners() {
         btnNewChat.addEventListener("click", handleNewChat);
         btnSend.addEventListener("click", handleSendMessage);
+        document.getElementById("btn-language").addEventListener("click", switchLanguage);
         btnUpload.addEventListener("click", () => inputUpload.click());
         inputUpload.addEventListener("change", handleUpload);
         document.getElementById("toggle-sidebar").addEventListener("click", () => {
@@ -114,9 +118,24 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // fetch() that tells the server which language to use for its messages.
+    function api(url, options = {}) {
+        return fetch(url, { ...options, headers: { ...options.headers, "X-UI-Language": uiLanguage } });
+    }
+
+    async function switchLanguage() {
+        if (isBusy) return;
+        uiLanguage = uiLanguage === "tr" ? "en" : "tr";
+        localStorage.setItem(LANGUAGE_STORAGE_KEY, uiLanguage);
+        applyTranslations();
+        await Promise.all([loadModels(), loadSessions(), checkHealth()]);
+        if (currentSessionId) await openSession(currentSessionId);
+        else updateDocumentButton();
+    }
+
     async function loadModels(refresh = false) {
         try {
-            const res = await fetch(`/api/models${refresh ? "?refresh=true" : ""}`);
+            const res = await api(`/api/models${refresh ? "?refresh=true" : ""}`);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
             models = data.models || [];
@@ -124,8 +143,8 @@ document.addEventListener("DOMContentLoaded", () => {
             modelListError = data.error;
             selectModel(selectedModelId || localStorage.getItem(MODEL_STORAGE_KEY));
         } catch (e) {
-            console.error("Modeller yüklenemedi:", e);
-            modelListError = "Model listesi yüklenemedi.";
+            console.error("Loading models failed:", e);
+            modelListError = t("models_failed");
             renderModelDropdown();
         }
     }
@@ -142,9 +161,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const header = document.createElement("div");
         header.className = "model-panel-header";
         header.innerHTML = `
-            <span>Groq'ta aktif modeller (${models.length})</span>
-            <button type="button" class="btn-refresh-models" title="Listeyi Groq'tan yenile">
-                <i class="fa-solid fa-rotate"></i> Yenile
+            <span>${t("models_title", { n: models.length })}</span>
+            <button type="button" class="btn-refresh-models" title="${t("models_refresh_title")}">
+                <i class="fa-solid fa-rotate"></i> ${t("models_refresh")}
             </button>
         `;
         header.addEventListener("click", (e) => e.stopPropagation());
@@ -183,25 +202,25 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         const currentM = models.find(m => m.id === selectedModelId);
-        selectedModelText.textContent = currentM ? currentM.name : "Model seçin";
+        selectedModelText.textContent = currentM ? currentM.name : t("select_model");
     }
 
     async function loadDocuments() {
         try {
-            const res = await fetch("/api/documents");
+            const res = await api("/api/documents");
             const data = await res.json();
             documents = data.documents || [];
 
             if (!currentSessionId) updateDocumentButton();
         } catch (e) {
-            console.error("Belgeler yüklenemedi:", e);
+            console.error("Loading documents failed:", e);
         }
     }
 
     function filterAndRenderDocModal(query) {
         docModalList.innerHTML = "";
 
-        // Her zaman en üste "Dokümansız Genel AI & Web Modu" seçeneğini ekle
+        // Chatting without a document is always the first option
         const genelItem = document.createElement("div");
         genelItem.className = "doc-card-item";
         genelItem.style.border = "1px solid var(--accent-primary)";
@@ -212,8 +231,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     <i class="fa-solid fa-globe"></i>
                 </div>
                 <div class="doc-info">
-                    <span class="doc-name" style="color:var(--accent-primary); font-weight:700;">🌐 Genel AI & Canlı Web Araması (Dokümansız Mod)</span>
-                    <span class="doc-folder">Belge kullanmadan genel bilgi veya web araması ile sohbet edin.</span>
+                    <span class="doc-name" style="color:var(--accent-primary); font-weight:700;">🌐 ${t("general_mode")}</span>
+                    <span class="doc-folder">${t("general_mode_text")}</span>
                 </div>
             </div>
             <i class="fa-solid fa-chevron-right" style="color:var(--accent-primary); font-size:12px;"></i>
@@ -221,10 +240,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         genelItem.addEventListener("click", () => {
             selectedDocPath = "__GENEL_AI__";
-            selectedDocText.textContent = "🌐 Genel AI & Web Araması";
-            activeDocName.textContent = "Genel AI & Canlı Web Modu";
             modalDocSearch.classList.add("hidden");
-            createNewSession("Genel AI & Web Araması", "__GENEL_AI__").catch(e => alert(errorMessage(e)));
+            createNewSession(GENERAL_MODE_NAME, "__GENEL_AI__").catch(e => alert(errorMessage(e)));
         });
 
         docModalList.appendChild(genelItem);
@@ -238,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (filtered.length === 0) {
             const empty = document.createElement("div");
             empty.className = "doc-empty";
-            empty.textContent = query ? "Aramanızla eşleşen belge yok." : "Henüz belge yok. Yukarıdan bir PDF, DOCX veya PPTX yükleyin.";
+            empty.textContent = query ? t("no_match") : t("no_documents");
             docModalList.appendChild(empty);
         }
 
@@ -284,13 +301,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function loadSessions() {
         try {
-            const res = await fetch("/api/sessions");
+            const res = await api("/api/sessions");
             const data = await res.json();
             const sessions = data.sessions || [];
 
             sessionList.innerHTML = "";
             if (sessions.length === 0) {
-                sessionList.innerHTML = '<div style="font-size:12px; color:var(--text-muted); padding:8px;">Henüz sohbet yok.</div>';
+                sessionList.innerHTML = `<div style="font-size:12px; color:var(--text-muted); padding:8px;">${t("no_chats")}</div>`;
                 return;
             }
 
@@ -298,8 +315,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 const item = document.createElement("div");
                 item.className = `session-item ${s.id === currentSessionId ? 'active' : ''}`;
                 item.innerHTML = `
-                    <span class="session-title-text" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
-                    <button class="btn-delete-session" data-id="${s.id}" title="Sohbeti Sil">
+                    <span class="session-title-text" title="${escapeHtml(s.title)}">${escapeHtml(s.title === GENERAL_MODE_NAME ? t("general_mode") : s.title)}</span>
+                    <button class="btn-delete-session" data-id="${s.id}" title="${t("delete_chat")}">
                         <i class="fa-solid fa-trash-can"></i>
                     </button>
                 `;
@@ -313,7 +330,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const btnDel = item.querySelector(".btn-delete-session");
                 btnDel.addEventListener("click", async (e) => {
                     e.stopPropagation();
-                    if (confirm("Bu sohbet oturumunu silmek istediğinize emin misiniz?")) {
+                    if (confirm(t("confirm_delete"))) {
                         await deleteSession(s.id);
                     }
                 });
@@ -321,13 +338,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 sessionList.appendChild(item);
             });
         } catch (e) {
-            console.error("Sohbet geçmişi yüklenemedi:", e);
+            console.error("Loading chats failed:", e);
         }
     }
 
     // Throws on failure; callers show the error.
     async function createNewSession(docName, docPath) {
-        const res = await fetch("/api/sessions", {
+        const res = await api("/api/sessions", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ doc_path: docPath, model_name: selectedModelId, title: docName })
@@ -341,13 +358,14 @@ document.addEventListener("DOMContentLoaded", () => {
         await loadSessions();
         
         try {
-            const res = await fetch(`/api/sessions/${sessionId}`);
+            const res = await api(`/api/sessions/${sessionId}`);
             const data = await res.json();
             const session = data.session;
             const messages = data.messages || [];
 
-            activeDocName.textContent = session.doc_name;
-            selectedDocText.textContent = session.doc_name;
+            const docLabel = session.doc_name === GENERAL_MODE_NAME ? `🌐 ${t("general_mode")}` : session.doc_name;
+            activeDocName.textContent = docLabel;
+            selectedDocText.textContent = docLabel;
             selectModel(session.model_name || selectedModelId);
 
             selectedDocPath = session.doc_path;
@@ -359,19 +377,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
             scrollToBottom();
         } catch (e) {
-            console.error("Oturum detayları yüklenemedi:", e);
+            console.error("Loading the chat failed:", e);
         }
     }
 
     async function deleteSession(sessionId) {
         try {
-            await fetch(`/api/sessions/${sessionId}`, { method: "DELETE" });
+            await api(`/api/sessions/${sessionId}`, { method: "DELETE" });
             if (currentSessionId === sessionId) {
                 showWelcome();
             }
             await loadSessions();
         } catch (e) {
-            console.error("Oturum silinemedi:", e);
+            console.error("Deleting the chat failed:", e);
         }
     }
 
@@ -397,7 +415,7 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             if (!currentSessionId) {
                 const doc = documents.find(d => d.path === selectedDocPath);
-                await createNewSession(doc ? doc.name : "Genel AI & Web Araması", doc ? doc.path : "__GENEL_AI__");
+                await createNewSession(doc ? doc.name : GENERAL_MODE_NAME, doc ? doc.path : "__GENEL_AI__");
             }
             renderMessageBubble("user", text);
             userInput.value = "";
@@ -416,7 +434,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function streamAnswer(question, contentDiv) {
-        const response = await fetch("/api/chat/stream", {
+        const response = await api("/api/chat/stream", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -437,17 +455,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const handleEvent = (event) => {
             if (event.type === "meta") {
-                if (event.is_fallback) badges += FALLBACK_BADGE;
+                if (event.is_fallback) badges += fallbackBadge();
             } else if (event.type === "model_switched") {
                 badges += `<div class="fallback-badge switch-badge"><i class="fa-solid fa-bolt"></i>
-                    <span>${escapeHtml(event.reason)} Cevaplayan model: ${escapeHtml(event.switched_model)}</span></div>`;
+                    <span>${escapeHtml(event.reason)} ${escapeHtml(t("answered_by", { model: event.switched_model }))}</span></div>`;
             } else if (event.type === "text" || event.type === "reset") {
                 fullText = event.type === "reset" ? "" : fullText + event.content;
                 const { thinking, answer } = splitThinking(fullText);
                 // While streaming, hide the "not found" marker; the final answer replaces it.
                 const visible = "NOT_FOUND".startsWith(answer.trim()) ? "" : answer;
                 contentDiv.innerHTML = badges + (visible ? renderMarkdown(visible)
-                    : `<span class="pending-text">${thinking ? "Düşünüyor..." : "Yanıt hazırlanıyor..."}</span>`);
+                    : `<span class="pending-text">${t(thinking ? "thinking" : "preparing")}</span>`);
                 scrollToBottom();
             } else if (event.type === "end") {
                 finished = true;
@@ -468,7 +486,7 @@ document.addEventListener("DOMContentLoaded", () => {
             buffer = events.pop(); // an incomplete event stays in the buffer
             events.filter(e => e.startsWith("data:")).forEach(e => handleEvent(JSON.parse(e.slice(5))));
         }
-        if (!finished) throw new Error("Bağlantı cevap tamamlanmadan kesildi.");
+        if (!finished) throw new Error(t("interrupted"));
     }
 
     async function handleUpload() {
@@ -478,11 +496,11 @@ document.addEventListener("DOMContentLoaded", () => {
         setBusy(true);
         btnUpload.disabled = true;
         uploadStatus.className = "upload-status";
-        uploadStatus.textContent = `"${file.name}" yükleniyor ve işleniyor. Büyük veya taranmış belgelerde birkaç dakika sürebilir...`;
+        uploadStatus.textContent = t("uploading", { name: file.name });
         try {
             const body = new FormData();
             body.append("file", file);
-            const response = await fetch("/api/documents", { method: "POST", body });
+            const response = await api("/api/documents", { method: "POST", body });
             await ensureOk(response);
             const doc = await response.json();
             uploadStatus.textContent = "";
@@ -507,14 +525,14 @@ document.addEventListener("DOMContentLoaded", () => {
     async function ensureOk(response) {
         if (response.ok) return;
         const error = await response.json().catch(() => ({}));
-        throw new Error(typeof error.detail === "string" ? error.detail : `Sunucu hatası (HTTP ${response.status})`);
+        throw new Error(typeof error.detail === "string" ? error.detail : t("server_error", { status: response.status }));
     }
 
     function errorMessage(e) {
         // fetch() rejects with a TypeError when the server cannot be reached at all.
         if (e instanceof TypeError) {
             checkHealth();
-            return "Sunucu kapalı. Terminalde python main.py komutunu çalıştırın; bağlantı kendiliğinden geri gelir.";
+            return t("offline_help");
         }
         return e.message;
     }
@@ -522,10 +540,10 @@ document.addEventListener("DOMContentLoaded", () => {
     async function checkHealth() {
         let online = false;
         try {
-            online = (await fetch("/api/health", { cache: "no-store" })).ok;
+            online = (await api("/api/health", { cache: "no-store" })).ok;
         } catch (e) { /* server is down */ }
         statusDot.classList.toggle("online", online);
-        statusText.textContent = online ? "Sunucu çalışıyor" : "Sunucu kapalı";
+        statusText.textContent = t(online ? "online" : "offline");
         offlineBanner.classList.toggle("hidden", online);
         if (online && wasOffline) {
             await Promise.all([loadModels(), loadDocuments(), loadSessions()]);
@@ -537,12 +555,12 @@ document.addEventListener("DOMContentLoaded", () => {
         currentSessionId = null;
         chatMessages.innerHTML = "";
         chatMessages.appendChild(welcomeScreen);
-        activeDocName.textContent = "Lütfen bir belge seçin";
+        activeDocName.textContent = t("select_document");
         updateDocumentButton();
     }
 
     function updateDocumentButton() {
-        selectedDocText.textContent = documents.length ? `Belge seçin (${documents.length})` : "Belge yükleyin";
+        selectedDocText.textContent = documents.length ? t("select_document_count", { n: documents.length }) : t("upload_first");
     }
 
     function createAssistantShell() {
@@ -551,7 +569,7 @@ document.addEventListener("DOMContentLoaded", () => {
         row.innerHTML = `
             <div class="message-avatar bot-avatar"><i class="fa-solid fa-robot"></i></div>
             <div class="message-content">
-                <span class="pending-text">Yanıt hazırlanıyor... Büyük bir belge ilk açılışta birkaç dakika sürebilir.</span>
+                <span class="pending-text">${t("preparing_first")}</span>
             </div>
         `;
         chatMessages.appendChild(row);
@@ -568,7 +586,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <div class="message-content user-msg">${escapeHtml(content)}</div>
             `;
         } else {
-            const fallbackHtml = isFallback ? FALLBACK_BADGE : '';
+            const fallbackHtml = isFallback ? fallbackBadge() : '';
             const parsedMd = renderMarkdown(content);
             
             row.innerHTML = `
@@ -585,7 +603,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function sourceLabel(c) {
-        return c.page ? `s. ${c.page}` : `bölüm ${c.chunk || c.number}`;
+        return c.page ? t("page", { n: c.page }) : t("section", { n: c.chunk || c.number });
     }
 
     function renderCitations(container, context) {
@@ -598,7 +616,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const header = document.createElement("div");
         header.className = "citation-header";
         header.innerHTML = `
-            <span><i class="fa-solid fa-quote-left"></i> Kaynak: ${escapeHtml(sources[0].source)} (${escapeHtml(places)})</span>
+            <span><i class="fa-solid fa-quote-left"></i> ${t("source")}: ${escapeHtml(sources[0].source)} (${escapeHtml(places)})</span>
             <i class="fa-solid fa-chevron-down"></i>
         `;
 
@@ -625,7 +643,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const header = document.createElement("div");
         header.className = "thinking-header";
         header.innerHTML = `
-            <span><i class="fa-solid fa-brain"></i> Düşünce Süreci (Thinking Process)</span>
+            <span><i class="fa-solid fa-brain"></i> ${t("reasoning")}</span>
             <i class="fa-solid fa-chevron-down arrow"></i>
         `;
 

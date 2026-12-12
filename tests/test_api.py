@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server
+from messages import MESSAGES
 
 
 @pytest.fixture
@@ -92,3 +93,24 @@ def test_health_and_page(client):
 ])
 def test_answer_language(question, language):
     assert server.answer_language(question) == language
+
+
+def test_server_messages_follow_the_ui_language(client):
+    def error(language):
+        files = {"file": ("notes.txt", b"hello")}
+        return client.post("/api/documents", files=files, headers={"X-UI-Language": language}).json()["detail"]
+
+    assert error("tr") == MESSAGES["tr"]["upload_type"]
+    assert error("en") == error("xx") == MESSAGES["en"]["upload_type"]
+
+
+def test_streamed_errors_follow_the_ui_language(client):
+    session_id = client.post("/api/sessions", json={"doc_path": server.GENERAL_MODE}).json()["id"]
+    response = client.post(
+        "/api/chat/stream", json={"session_id": session_id, "question": "hi"}, headers={"X-UI-Language": "tr"}
+    )
+    assert MESSAGES["tr"]["key_missing"] in response.text
+
+
+def test_translations_are_complete():
+    assert MESSAGES["en"].keys() == MESSAGES["tr"].keys()

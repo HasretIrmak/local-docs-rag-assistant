@@ -28,6 +28,7 @@ from llm import (
     normalize_citations,
 )
 from memory import contextualize_question, format_history, is_general_knowledge_request, pair_turns
+from messages import DEFAULT_LANGUAGE, t, ui_language
 from preprocessing import DocumentError
 from retrieval import (
     DocumentIndex,
@@ -45,6 +46,7 @@ logger = logging.getLogger("rag.server")
 STATIC_DIR = BASE_DIR / "static"
 # doc_path the UI sends for a chat without a document.
 GENERAL_MODE = "__GENEL_AI__"
+# Stored in the database; the UI shows a translated label instead.
 GENERAL_MODE_NAME = "Genel AI & Web Araması"
 
 llm_client = GroqLLMClient(api_key=get_groq_key(), model_name=GROQ_MODEL)
@@ -60,6 +62,22 @@ async def lifespan(_: FastAPI):
 
 # No CORS headers on purpose: only the page served from here may call the API.
 app = FastAPI(title="Local Docs RAG Assistant", version="16.1", lifespan=lifespan)
+
+
+class UILanguageMiddleware:
+    """Make the UI language available to messages.t(), also while a response is streamed."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            header = dict(scope["headers"]).get(b"x-ui-language", b"")
+            ui_language.set(header.decode("latin-1") or DEFAULT_LANGUAGE)
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(UILanguageMiddleware)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -101,7 +119,7 @@ def get_models(refresh: bool = False):
     return {
         "models": llm_client.list_models(),
         "active_model": llm_client.default_model,
-        "error": llm_client.catalog_error,
+        "error": t(llm_client.catalog_error) if llm_client.catalog_error else None,
     }
 
 
@@ -133,7 +151,7 @@ def get_sessions():
 def get_session_details(session_id: str):
     session = db.get_session(session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+        raise HTTPException(status_code=404, detail=t("chat_not_found"))
     return {"session": session, "messages": db.get_messages(session_id)}
 
 
@@ -146,7 +164,7 @@ def create_session(req: SessionRequest):
 
     path = find_document(path=req.doc_path)
     if path is None:
-        raise HTTPException(status_code=404, detail="Seçilen belge bulunamadı.")
+        raise HTTPException(status_code=404, detail=t("document_not_found"))
     return db.create_session(session_id, req.title or path.name, path.name, model_name, str(path))
 
 
@@ -163,7 +181,7 @@ def source_info(number: int, chunk: Document, doc_name: str) -> Dict[str, Any]:
         "source": doc_name,
         "page": page + 1 if isinstance(page, int) else None,
         "chunk": chunk.metadata.get("chunk"),
-        "content": chunk.page_content[:300] + ("..." if len(chunk.page_content) > 300 else ""),
+        "content": chunk.page_content,
     }
 
 
@@ -188,20 +206,17 @@ def sse(event: Dict[str, Any]) -> str:
 def chat_stream(req: ChatRequest):
     session = db.get_session(req.session_id)
     if not session:
-        raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+        raise HTTPException(status_code=404, detail=t("chat_not_found"))
     question = req.question.strip()
     if not question:
-        raise HTTPException(status_code=422, detail="Soru boş olamaz.")
+        raise HTTPException(status_code=422, detail=t("empty_question"))
 
     general_mode = session["doc_name"] == GENERAL_MODE_NAME
     index = None
     if not general_mode:
         path = find_document(session.get("doc_path"), session["doc_name"])
         if path is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"\"{session['doc_name']}\" kütüphanede yok. Belgeyi yükleyip yeni bir sohbet açın.",
-            )
+            raise HTTPException(status_code=404, detail=t("document_gone", name=session["doc_name"]))
         try:
             index = load_index(path)
         except DocumentError as e:
